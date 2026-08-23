@@ -22,6 +22,25 @@ load_dotenv()
 os.makedirs(DOCUMENTS_DIR, exist_ok=True)
 
 
+def has_indexed_papers() -> bool:
+    return os.path.isdir(CHROMA_DIR) and bool(os.listdir(CHROMA_DIR))
+
+
+def missing_papers_notice() -> None:
+    st.warning("No papers indexed yet. Upload PDFs or download them from arXiv first.")
+
+
+def rate_limit_notice() -> None:
+    st.error(
+        "OpenAI rate limit or quota exceeded. Check the billing/limits of the key in "
+        "OPENAI_API_KEY and try again."
+    )
+
+
+if not os.getenv("OPENAI_API_KEY"):
+    st.sidebar.error("OPENAI_API_KEY is not set. Add it to a .env file before using the app.")
+
+
 if "chat_history" not in st.session_state:
     st.session_state.chat_history: List[Tuple[str, str]] = []
 
@@ -59,8 +78,13 @@ if page == "Upload Papers":
         if not docs:
             st.error("No valid PDF documents found in the upload.")
         else:
-            create_vector_db(docs)
-            st.success("Research papers processed and stored in the vector database.")
+            try:
+                create_vector_db(docs)
+                st.success("Research papers processed and stored in the vector database.")
+            except openai.RateLimitError:
+                rate_limit_notice()
+            except Exception as e:
+                st.error(f"An error occurred while indexing papers: {e}")
 
 
 elif page == "Search arXiv":
@@ -72,8 +96,16 @@ elif page == "Search arXiv":
         if not query.strip():
             st.error("Please enter a topic to search.")
         else:
-            papers = search_and_download_papers(query, max_results=int(max_results))
-            st.success(f"Downloaded {len(papers)} papers into the documents folder.")
+            try:
+                papers = search_and_download_papers(query, max_results=int(max_results))
+            except Exception as e:
+                st.error(f"arXiv search failed: {e}")
+                papers = []
+
+            if papers:
+                st.success(f"Downloaded {len(papers)} papers into the documents folder.")
+            else:
+                st.warning("No papers were downloaded for this query.")
 
             for paper in papers:
                 title = paper["title"]
@@ -95,7 +127,12 @@ elif page == "Search arXiv":
             # Rebuild the vector DB with new papers
             docs = load_documents_from_folder(DOCUMENTS_DIR)
             if docs:
-                create_vector_db(docs)
+                try:
+                    create_vector_db(docs)
+                except openai.RateLimitError:
+                    rate_limit_notice()
+                except Exception as e:
+                    st.error(f"An error occurred while indexing papers: {e}")
 
 
 elif page == "Ask Questions":
@@ -111,32 +148,30 @@ elif page == "Ask Questions":
     if ask_clicked:
         if not user_question:
             st.error("Please enter a question before asking.")
-        elif not os.path.isdir(CHROMA_DIR) or not os.listdir(CHROMA_DIR):
-            st.error("No papers have been processed yet. Upload or download papers first.")
+        elif not has_indexed_papers():
+            missing_papers_notice()
         else:
-            with st.spinner("Thinking..."):
-                answer, sources, updated_history = answer_question(
-                    user_question, st.session_state.chat_history
-                )
-                st.session_state.chat_history = updated_history
+            try:
+                with st.spinner("Thinking..."):
+                    answer, sources, updated_history = answer_question(
+                        user_question, st.session_state.chat_history
+                    )
+                    st.session_state.chat_history = updated_history
 
-            st.markdown("### Answer")
-            st.write(answer)
+                st.markdown("### Answer")
+                st.write(answer)
 
-            if sources:
-                st.markdown("### Sources")
-                st.code(sources)
+                if sources:
+                    st.markdown("### Sources")
+                    st.code(sources)
+            except openai.RateLimitError:
+                rate_limit_notice()
+            except Exception as e:
+                st.error(f"An error occurred while answering the question: {e}")
 
     if summarize_clicked:
-        if not os.path.isdir(CHROMA_DIR) or not os.listdir(CHROMA_DIR):
-            st.markdown(
-                """
-                <div style="background-color: white; color: black; padding: 8px 12px; border-radius: 4px; display: inline-block; margin-top: 4px;">
-                    No paper added.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        if not has_indexed_papers():
+            missing_papers_notice()
         else:
             try:
                 with st.spinner("Summarizing papers..."):
@@ -144,14 +179,7 @@ elif page == "Ask Questions":
                 st.markdown("### Summary of Papers")
                 st.write(summary)
             except openai.RateLimitError:
-                st.markdown(
-                    """
-                    <div style="background-color: white; color: black; padding: 8px 12px; border-radius: 4px; display: inline-block; margin-top: 4px;">
-                        No paper added.
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                rate_limit_notice()
             except Exception as e:
                 st.error(f"An error occurred while summarizing papers: {e}")
 
@@ -165,15 +193,8 @@ elif page == "Ask Questions":
 elif page == "Compare Papers":
     st.subheader("Compare research papers")
     if st.button("Compare Papers"):
-        if not os.path.isdir(CHROMA_DIR) or not os.listdir(CHROMA_DIR):
-            st.markdown(
-                """
-                <div style="background-color: white; color: black; padding: 8px 12px; border-radius: 4px; display: inline-block; margin-top: 4px;">
-                    No paper added. Upload or download papers first.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        if not has_indexed_papers():
+            missing_papers_notice()
         else:
             try:
                 db = load_vector_db()
@@ -183,14 +204,7 @@ elif page == "Compare Papers":
                 st.markdown("### Comparison")
                 st.write(result)
             except openai.RateLimitError:
-                st.markdown(
-                    """
-                    <div style="background-color: white; color: black; padding: 8px 12px; border-radius: 4px; display: inline-block; margin-top: 4px;">
-                        No paper added.
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                rate_limit_notice()
             except Exception as e:
                 st.error(f"An error occurred while comparing papers: {e}")
 
@@ -198,15 +212,8 @@ elif page == "Compare Papers":
 elif page == "Research Notes":
     st.subheader("Generate research notes")
     if st.button("Generate Notes"):
-        if not os.path.isdir(CHROMA_DIR) or not os.listdir(CHROMA_DIR):
-            st.markdown(
-                """
-                <div style="background-color: white; color: black; padding: 8px 12px; border-radius: 4px; display: inline-block; margin-top: 4px;">
-                    No paper added. Upload or download papers first.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        if not has_indexed_papers():
+            missing_papers_notice()
         else:
             try:
                 db = load_vector_db()
@@ -216,13 +223,6 @@ elif page == "Research Notes":
                 st.markdown("### Research Notes")
                 st.write(notes)
             except openai.RateLimitError:
-                st.markdown(
-                    """
-                    <div style="background-color: white; color: black; padding: 8px 12px; border-radius: 4px; display: inline-block; margin-top: 4px;">
-                        No paper added.
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                rate_limit_notice()
             except Exception as e:
                 st.error(f"An error occurred while generating notes: {e}")

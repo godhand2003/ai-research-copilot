@@ -14,6 +14,8 @@ load_dotenv()
 def get_llm() -> ChatOpenAI:
     """Create a ChatOpenAI client using the API key from the environment."""
     api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY is not set. Add it to your .env file.")
     return ChatOpenAI(model="gpt-3.5-turbo", temperature=0, api_key=api_key)
 
 

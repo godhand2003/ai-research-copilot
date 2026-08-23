@@ -1,10 +1,11 @@
 import os
+import shutil
 from typing import Iterable, List
 
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import OpenAIEmbeddings
-from langchain_community.vectorstores import Chroma
+from langchain_chroma import Chroma
 from langchain_core.documents import Document
 
 
@@ -45,6 +46,8 @@ def split_documents(docs: Iterable[Document]) -> List[Document]:
 
 def create_vector_db(docs: Iterable[Document], persist_directory: str = CHROMA_DIR) -> Chroma:
     """Create (or overwrite) a ChromaDB vector store from documents."""
+    if os.path.isdir(persist_directory):
+        shutil.rmtree(persist_directory)
     os.makedirs(persist_directory, exist_ok=True)
 
     chunks = split_documents(docs)
@@ -56,7 +59,6 @@ def create_vector_db(docs: Iterable[Document], persist_directory: str = CHROMA_D
         persist_directory=persist_directory,
     )
 
-    db.persist()
     return db
 
 
